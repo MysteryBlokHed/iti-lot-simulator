@@ -130,6 +130,11 @@ impl Simulator for EventSimulator {
                 next_time = actual_next_time;
             }
 
+            // The next event is past the end of the simulation, so it must not be processed
+            if next_time >= self.steps {
+                break;
+            }
+
             self.clock = next_time;
 
             // If we have an arrival, add a car to the queue and move to the next arrival time
