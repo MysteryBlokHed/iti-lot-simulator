@@ -91,7 +91,7 @@ impl TriangularPdfSampler {
         // Convert the continuous sample to an integer.
         // A car must stay for at least one tick: the departure for the tick it parks on
         // has already been handled, so a stay of 0 would never be processed.
-        // (`rng.random::<f32>()` can return exactly 0.0, which would otherwise round to 0.)
+        // (`rng.random::<f32>()` can return exactly 0.0, which would otherwise round to 0)
         (result.round() as u32).max(1)
     }
 }

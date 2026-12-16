@@ -6,6 +6,7 @@
     clippy::cast_sign_loss
 )]
 use clap::Parser;
+use rand::{SeedableRng, rngs::SmallRng};
 use rayon::prelude::*;
 use std::{
     io::Write,
@@ -62,14 +63,15 @@ impl<I: Iterator<Item = usize>> Iterator for IterUntilDone<'_, I> {
     }
 }
 
-fn par_simulate_inner(
-    cli: &cli::Cli,
-    smallest: &AtomicUsize,
-    done: &AtomicBool,
-    capacity: usize,
-    parallel: bool,
-) {
-    let average = simulate_capacity(capacity, cli, parallel);
+/// Creates a fast, non-cryptographic RNG seeded from the thread-local RNG.
+fn new_rng() -> SmallRng {
+    SmallRng::from_rng(&mut rand::rng())
+}
+
+fn par_simulate_inner(cli: &cli::Cli, smallest: &AtomicUsize, done: &AtomicBool, capacity: usize) {
+    // The outer iterator already keeps every thread busy, so the runs for one capacity are done
+    // sequentially, which lets them stop as soon as the capacity is known to fail
+    let average = simulate_capacity(capacity, cli, false);
     if average <= cli.threshold {
         // Make the iterator stop producing new values
         done.store(true, Ordering::Relaxed);
@@ -78,20 +80,28 @@ fn par_simulate_inner(
     }
 }
 
-fn simulate(cli: &cli::Cli, inner_parallel: bool) -> usize {
+fn simulate(cli: &cli::Cli) -> usize {
     let smallest = AtomicUsize::new(usize::MAX);
     let done = AtomicBool::new(false);
     let iter = IterUntilDone::new(1.., &done);
 
     iter.par_bridge().for_each(|capacity| {
-        par_simulate_inner(cli, &smallest, &done, capacity, inner_parallel);
+        par_simulate_inner(cli, &smallest, &done, capacity);
     });
 
     smallest.load(Ordering::Relaxed)
 }
 
+/// Returns the average number of cars left in the queue across all runs for a capacity.
+///
+/// Runs stop early once the capacity is guaranteed to fail (i.e. the queue lengths so far
+/// already exceed the threshold, since queue lengths can't be negative).
+/// In that case the returned value is the partial average, which is still above the threshold.
 fn simulate_capacity(capacity: usize, cli: &cli::Cli, parallel: bool) -> f32 {
-    let inner_loop = |rng: &mut rand::rngs::ThreadRng, i: u32| {
+    let runs = cli.runs as f32;
+    let has_failed = |sum: usize| (sum as f32) / runs > cli.threshold;
+
+    let inner_loop = |rng: &mut SmallRng, i: u32| {
         let (start, end, cars_left) = if cli.event_based {
             let mut sim = EventSimulator::new(
                 capacity,
@@ -146,18 +156,29 @@ fn simulate_capacity(capacity: usize, cli: &cli::Cli, parallel: bool) -> f32 {
     };
 
     let final_size_sum = if parallel {
+        let sum = AtomicUsize::new(0);
         (1..=cli.runs)
             .into_par_iter()
-            .map_init(rand::rng, inner_loop)
-            .sum::<usize>()
+            .for_each_init(new_rng, |rng, i| {
+                // Skip runs that haven't started yet if the capacity has already failed
+                if !has_failed(sum.load(Ordering::Relaxed)) {
+                    sum.fetch_add(inner_loop(rng, i), Ordering::Relaxed);
+                }
+            });
+        sum.into_inner()
     } else {
-        let mut rng = rand::rng();
-        (1..=cli.runs)
-            .map(|n| inner_loop(&mut rng, n))
-            .sum::<usize>()
+        let mut rng = new_rng();
+        let mut sum = 0;
+        for i in 1..=cli.runs {
+            sum += inner_loop(&mut rng, i);
+            if has_failed(sum) {
+                break;
+            }
+        }
+        sum
     };
 
-    (final_size_sum as f32) / (cli.runs as f32)
+    (final_size_sum as f32) / runs
 }
 
 fn binary_search_simulate(cli: &cli::Cli) -> usize {
@@ -253,7 +274,7 @@ fn main() {
     } else if cli.faithful {
         faithful_simulate(&cli)
     } else {
-        simulate(&cli, !cli.event_based)
+        simulate(&cli)
     };
 
     let end_time = Instant::now();
