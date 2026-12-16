@@ -63,32 +63,21 @@ impl<P: ParkingLot> Simulator for StandardSimulator<P> {
                 self.incoming += 1;
             }
 
-            // Iterate over cars in lot
-            let mut to_remove = Vec::new();
-            for (i, &leave_time) in self.lot.iter().enumerate() {
-                // Discrete probability mode (assignment)
-                if let Pdf::Discrete(pdf) = &self.pdf {
-                    let duration = self.clock - leave_time;
-
-                    let car_leaves = if duration == self.max_time {
-                        true
-                    } else {
-                        random_generator::event_occurred(rng, pdf.pdf(duration))
-                    };
-
-                    if car_leaves {
-                        to_remove.push(i);
-                    }
+            // Remove any cars that leave on this tick
+            let clock = self.clock;
+            match &self.pdf {
+                // Discrete probability mode (assignment): each car stores when it parked
+                Pdf::Discrete(pdf) => {
+                    let max_time = self.max_time;
+                    self.lot.retain(|&park_time| {
+                        let duration = clock - park_time;
+                        let car_leaves = duration == max_time
+                            || random_generator::event_occurred(rng, pdf.pdf(duration));
+                        !car_leaves
+                    });
                 }
-                // Continuous probability mode
-                else if self.clock == leave_time {
-                    to_remove.push(i);
-                }
-            }
-
-            // Remove cars marked for deletion
-            for index in to_remove.into_iter().rev() {
-                self.lot.remove_index(index);
+                // Continuous probability mode: each car stores when it leaves
+                Pdf::Continuous(_) => self.lot.retain(|&leave_time| leave_time != clock),
             }
 
             // Try to park car in queue

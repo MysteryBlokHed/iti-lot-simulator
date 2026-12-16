@@ -15,8 +15,7 @@ use std::{
 };
 
 use faithful::FaithfulSimulator;
-#[allow(unused_imports)]
-use parking_lot::{ArrayParkingLot, VecParkingLot};
+use parking_lot::VecParkingLot;
 use simulator::{Simulator, StandardSimulator};
 
 use crate::{
@@ -32,8 +31,6 @@ mod parking_lot;
 mod random_generator;
 mod simulator;
 mod triangular_distribution;
-
-pub const MAX_CAPACITY: usize = 512;
 
 /// An iterator that simply returns the results of the iterator it wraps,
 /// until its `done` flag is set to `true`.
@@ -135,7 +132,6 @@ fn simulate_capacity(
         } else {
             let mut sim = StandardSimulator::new(
                 VecParkingLot::new(capacity),
-                // ArrayParkingLot::new(capacity),
                 cli.max_stay,
                 cli.duration,
                 cli.cars_per_hour,
@@ -231,7 +227,6 @@ fn faithful_simulate(cli: &cli::Cli) -> usize {
         for i in 1..=cli.runs {
             let mut sim = FaithfulSimulator::new(
                 VecParkingLot::new(capacity),
-                // ArrayParkingLot::new(capacity),
                 cli.max_stay,
                 cli.duration,
                 cli.cars_per_hour,
