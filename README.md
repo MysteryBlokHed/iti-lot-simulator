@@ -39,7 +39,8 @@ If an implementation that is written as described above is desired, use the `--f
 (The faithful version also does _not_ run in parallel).
 
 Other performance optimizations may cause varying amounts of divergence from this implementation,
-most notably with the `-c` and `-e` flags described below.
+most notably with the `-c` flag described below.
+The `-p` and `-e` flags use random numbers differently, but without `-c`, they give the same results as the default version on average.
 
 ### Probability Errors
 
@@ -50,11 +51,19 @@ A continuous flag (`-c`) is available for a more performant and more correct sim
 Since the cars leave at the proper time, the calculated lot size will be smaller than the default version.
 The RNG for this version can be skewed (`-s`) to somewhat replicate the distribution
 of the original probability method.
+The `-c` flag can be combined with either `-p` or `-e`.
 
 ### Heap-Based Departures
 
-In the continuous version of the code, the departure times are all precomputed.
-All we need to do each tick is to simply check whether there are any cars
+Instead of generating a random number for every parked car on every tick,
+we can decide when each car will leave as soon as it parks.
+With `-c`, this is just a sample from the triangular distribution.
+Without `-c`, each tick's check is independent,
+so the probability of a car staying for exactly $`d`$ seconds is $`p(d)\prod_{k=1}^{d-1}(1 - p(k))`$,
+where $`p`$ is the triangular PDF (and every car leaves once it reaches the max stay).
+That distribution is precomputed once, so each car only needs a single random number.
+
+Once every departure time is known, all we need to do each tick is to simply check whether there are any cars
 that need to be removed from the lot by checking if the smallest departure time
 is equal to the current tick.
 This is a natural use case for a min-heap, so that's what the `-p` flag uses.
@@ -68,7 +77,7 @@ In particular, a random number is sampled every single tick to determine whether
 Instead, we can just use a geometric distribution to pre-compute every arrival time for cars,
 and then skip time in our simulation when no events are happening.
 
-This optimization provides a _slight_ speed boost on top of using a heap for departures.
+This optimization provides a further speed boost on top of using a heap for departures.
 
 ## Building
 
@@ -96,9 +105,9 @@ Arguments:
 Options:
   -r, --runs <RUNS>            The number of runs to do per capacity. More runs will take longer but produce more stable results [default: 10]
   -t, --threshold <THRESHOLD>  The maximum number of cars that are allowed to be waiting to enter in order for a capacity to be considered acceptable [default: 5]
-  -c, --continuous             Use a continuous probability sampling method that is faster and actually correct
-  -p, --continuous-heap        Use a heap-based structure for the continuous probability method. This flag implies --continuous
-  -e, --event-based            Instead of simulating every single tick, precompute the arrival and departure times, and then jump to the target simulation times. This flag implies --continuous
+  -c, --continuous             Use a continuous probability distribution for how long cars stay, which is actually correct. Without this flag, the assignment's (incorrect) per-tick departure probabilities are used
+  -p, --heap                   Precompute each car's departure time when it parks, and track departures in a heap instead of checking every parked car each tick
+  -e, --event-based            Instead of simulating every single tick, precompute the arrival and departure times, and then jump to the target simulation times
   -s, --skew                   For use with --continuous. Determines whether the random number generator should be skewed to somewhat match the incorrect discrete probabilities
   -b, --binary-search          Uses a binary search approach to determine the best capacity, instead of just increasing by one constantly
   -m, --max-stay <MAX_STAY>    The maximum amount of time a car will stay in the lot, in seconds. Defaults to 8 hours [default: 28800]
@@ -114,32 +123,40 @@ Options:
 $ cargo run --release -- 10
 
 SIMULATION IS COMPLETE!
-The smallest number of parking spots required: 55
-Total execution time: 0.792 seconds
+The smallest number of parking spots required: 53
+Total execution time: 0.090 seconds
 ```
 
 ```sh
 $ cargo run --release -- 10 -csb
 
 SIMULATION IS COMPLETE!
-The smallest number of parking spots required: 57
-Total execution time: 0.029 seconds
+The smallest number of parking spots required: 56
+Total execution time: 0.015 seconds
 ```
 
 ```sh
 $ cargo run --release -- 1000 -cb
 
 SIMULATION IS COMPLETE!
-The smallest number of parking spots required: 4085
-Total execution time: 3.036 seconds
+The smallest number of parking spots required: 4069
+Total execution time: 1.155 seconds
+```
+
+```sh
+$ cargo run --release -- 1000 -bce
+
+SIMULATION IS COMPLETE!
+The smallest number of parking spots required: 4028
+Total execution time: 0.018 seconds
 ```
 
 ```sh
 $ cargo run --release -- 1000 -be
 
 SIMULATION IS COMPLETE!
-The smallest number of parking spots required: 4089
-Total execution time: 0.031 seconds
+The smallest number of parking spots required: 5248
+Total execution time: 0.030 seconds
 ```
 
 ## Benchmarks
@@ -147,8 +164,8 @@ Total execution time: 0.031 seconds
 If you want to see how the different versions compare, you can use `cargo bench`.
 To see all available benchmarks, run `cargo bench -- --list`.
 
-Run `cargo bench defaults/` to see how the nine variations
-(i.e. `--faithful`, no flags, `-c`, `-cp`, `-b`, `-bc`, `-bcp`, `-e`, `-be`)
+Run `cargo bench defaults/` to see how the thirteen variations
+(i.e. `--faithful`, no flags, `-c`, `-p`, `-cp`, `-e`, `-ce`, and the `-b` versions of all but `--faithful`)
 compare for 3 cars per hour.
 
 Run `cargo bench fifty/` to see how the versions other than faithful compare for 50 cars per hour.

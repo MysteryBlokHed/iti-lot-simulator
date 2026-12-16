@@ -20,18 +20,23 @@ pub struct Cli {
     #[arg(short, long, default_value_t = 5.0)]
     pub threshold: f32,
 
-    /// Use a continuous probability sampling method that is faster and actually correct.
+    /// Use a continuous probability distribution for how long cars stay, which is actually correct.
+    /// Without this flag, the assignment's (incorrect) per-tick departure probabilities are used.
     #[arg(short, long)]
     pub continuous: bool,
 
-    /// Use a heap-based structure for the continuous probability method.
-    /// This flag implies --continuous.
-    #[arg(short = 'p', long, conflicts_with = "event_based")]
-    pub continuous_heap: bool,
+    /// Precompute each car's departure time when it parks, and track departures in a heap
+    /// instead of checking every parked car each tick.
+    #[arg(
+        short = 'p',
+        long,
+        alias = "continuous-heap",
+        conflicts_with = "event_based"
+    )]
+    pub heap: bool,
 
     /// Instead of simulating every single tick, precompute the arrival and departure times,
     /// and then jump to the target simulation times.
-    /// This flag implies --continuous.
     #[arg(short, long)]
     pub event_based: bool,
 

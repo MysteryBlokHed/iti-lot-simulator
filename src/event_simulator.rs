@@ -1,8 +1,8 @@
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-use crate::{simulator::Simulator, triangular_distribution::TriangularPdfSampler};
+use crate::{simulator::Simulator, triangular_distribution::StaySampler};
 
-pub struct EventSimulator {
+pub struct EventSimulator<'a> {
     occupancy: usize,
     capacity: usize,
     clock: u32,
@@ -11,17 +11,16 @@ pub struct EventSimulator {
     arrival_index: usize,
     departure_times: BinaryHeap<Reverse<u32>>,
     incoming: usize,
-    pdf: TriangularPdfSampler,
+    stay_sampler: &'a StaySampler,
     cars_per_second: f32,
 }
 
-impl EventSimulator {
+impl<'a> EventSimulator<'a> {
     pub fn new<R: rand::Rng>(
         capacity: usize,
-        max_time: u32,
         steps: u32,
         cars_per_hour: f32,
-        skew: bool,
+        stay_sampler: &'a StaySampler,
         rng: &mut R,
     ) -> Self {
         let mut sim = Self {
@@ -33,7 +32,7 @@ impl EventSimulator {
             arrival_index: 0,
             departure_times: BinaryHeap::new(),
             incoming: 0,
-            pdf: TriangularPdfSampler::new(0.0, (max_time / 2) as f32, max_time as f32, skew),
+            stay_sampler,
             cars_per_second: cars_per_hour / 3600.0,
         };
 
@@ -74,7 +73,7 @@ impl EventSimulator {
     /// This function assumes that the caller has already checked that the lot is not full.
     fn park_car<R: rand::Rng>(&mut self, rng: &mut R) {
         // Generate a departure time and add it to the heap
-        let departure_time = self.clock + self.pdf.sample(rng);
+        let departure_time = self.clock + self.stay_sampler.sample(rng);
         self.occupancy += 1;
         self.departure_times.push(Reverse(departure_time));
     }
@@ -92,7 +91,7 @@ impl EventSimulator {
     }
 }
 
-impl Simulator for EventSimulator {
+impl Simulator for EventSimulator<'_> {
     fn simulate<T: rand::Rng>(&mut self, rng: &mut T) {
         // Whether there are currently any queued cars, and the lot has space for them to park.
         // Used to make sure that we don't skip time when there is an empty spot available

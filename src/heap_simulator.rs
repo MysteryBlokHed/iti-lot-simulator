@@ -1,22 +1,25 @@
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-use crate::{
-    random_generator, simulator::Simulator, triangular_distribution::TriangularPdfSampler,
-};
+use crate::{random_generator, simulator::Simulator, triangular_distribution::StaySampler};
 
-pub struct ContinuousHeapSimulator {
+pub struct HeapSimulator<'a> {
     occupancy: usize,
     capacity: usize,
     clock: u32,
     steps: u32,
     departure_times: BinaryHeap<Reverse<u32>>,
     incoming: usize,
-    pdf: TriangularPdfSampler,
+    stay_sampler: &'a StaySampler,
     cars_per_second: f32,
 }
 
-impl ContinuousHeapSimulator {
-    pub fn new(capacity: usize, max_time: u32, steps: u32, cars_per_hour: f32, skew: bool) -> Self {
+impl<'a> HeapSimulator<'a> {
+    pub fn new(
+        capacity: usize,
+        steps: u32,
+        cars_per_hour: f32,
+        stay_sampler: &'a StaySampler,
+    ) -> Self {
         Self {
             occupancy: 0,
             capacity,
@@ -24,7 +27,7 @@ impl ContinuousHeapSimulator {
             steps,
             departure_times: BinaryHeap::new(),
             incoming: 0,
-            pdf: TriangularPdfSampler::new(0.0, (max_time / 2) as f32, max_time as f32, skew),
+            stay_sampler,
             cars_per_second: cars_per_hour / 3600.0,
         }
     }
@@ -38,7 +41,7 @@ impl ContinuousHeapSimulator {
     /// This function assumes that the caller has already checked that the lot is not full.
     fn park_car<R: rand::Rng>(&mut self, rng: &mut R) {
         // Generate a departure time and add it to the heap
-        let departure_time = self.clock + self.pdf.sample(rng);
+        let departure_time = self.clock + self.stay_sampler.sample(rng);
         self.occupancy += 1;
         self.departure_times.push(Reverse(departure_time));
     }
@@ -56,7 +59,7 @@ impl ContinuousHeapSimulator {
     }
 }
 
-impl Simulator for ContinuousHeapSimulator {
+impl Simulator for HeapSimulator<'_> {
     fn simulate<T: rand::Rng>(&mut self, rng: &mut T) {
         while self.clock < self.steps {
             // Determine whether car likely arrives

@@ -96,6 +96,84 @@ impl TriangularPdfSampler {
     }
 }
 
+/// Samples how long a car stays, using the assignment's per-tick departure rule.
+///
+/// In the assignment, a car that has been parked for `d` seconds leaves on that tick
+/// with probability `pdf(d)`, or always leaves once `d` reaches the max stay.
+/// Since each tick's check is independent, the probability of staying exactly `d` seconds is
+/// `p(d) * (1 - p(1)) * ... * (1 - p(d - 1))`.
+/// This precomputes the cumulative distribution of that, so that each car only needs one random
+/// number instead of one per tick.
+pub struct DiscreteStaySampler {
+    /// `cdf[i]` is the probability that a car stays for at most `i + 1` seconds
+    cdf: Vec<f64>,
+}
+
+impl DiscreteStaySampler {
+    pub fn new(max_time: u32) -> Self {
+        let pdf = TriangularPdf::new(0, max_time / 2, max_time);
+        let mut cdf = Vec::with_capacity(max_time as usize);
+        let mut stays = 1.0;
+
+        for duration in 1..max_time {
+            stays *= 1.0 - Self::leave_probability(pdf.pdf(duration));
+            cdf.push(1.0 - stays);
+        }
+        // Cars always leave at the max stay
+        cdf.push(1.0);
+
+        Self { cdf }
+    }
+
+    /// The actual probability that `random::<f32>() < probability`,
+    /// as checked by the per-tick simulators.
+    ///
+    /// `random::<f32>()` returns a multiple of 2^-24, so the comparison is slightly more likely
+    /// to succeed than `probability` itself.
+    /// Matching that exactly makes this sampler's distribution identical to the per-tick one.
+    fn leave_probability(probability: f32) -> f64 {
+        const STEPS: f64 = (1u32 << 24) as f64;
+        (f64::from(probability) * STEPS).ceil() / STEPS
+    }
+
+    pub fn sample<T: rand::Rng>(&self, rng: &mut T) -> u32 {
+        let rand: f64 = rng.random();
+        // The last entry is 1.0 and `rand` is below 1.0, so the index is always in bounds
+        self.cdf.partition_point(|&cumulative| cumulative <= rand) as u32 + 1
+    }
+}
+
+/// Samples how long a car stays in the lot, in seconds.
+pub enum StaySampler {
+    /// The assignment's per-tick departure rule
+    Discrete(DiscreteStaySampler),
+    /// A continuous triangular distribution
+    Continuous(TriangularPdfSampler),
+}
+
+impl StaySampler {
+    pub fn new(max_time: u32, continuous: bool, skew: bool) -> Self {
+        if continuous {
+            Self::Continuous(TriangularPdfSampler::new(
+                0.0,
+                (max_time / 2) as f32,
+                max_time as f32,
+                skew,
+            ))
+        } else {
+            Self::Discrete(DiscreteStaySampler::new(max_time))
+        }
+    }
+
+    #[inline]
+    pub fn sample<T: rand::Rng>(&self, rng: &mut T) -> u32 {
+        match self {
+            Self::Discrete(sampler) => sampler.sample(rng),
+            Self::Continuous(sampler) => sampler.sample(rng),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +198,45 @@ mod tests {
         for skew in [false, true] {
             let sampler = TriangularPdfSampler::new(0.0, 14400.0, 28800.0, skew);
             assert_eq!(sampler.sample(&mut ZeroRng), 1);
+        }
+    }
+
+    #[test]
+    fn discrete_sampler_never_returns_zero_stay() {
+        assert_eq!(DiscreteStaySampler::new(28800).sample(&mut ZeroRng), 1);
+    }
+
+    /// Compares the discrete sampler against directly simulating the per-tick departure rule
+    #[test]
+    fn discrete_sampler_matches_per_tick_rule() {
+        use rand::{Rng, SeedableRng, rngs::SmallRng};
+
+        // A short max stay keeps the test fast while making each tick's probability large
+        const MAX_TIME: u32 = 40;
+        const SAMPLES: usize = 200_000;
+
+        let pdf = TriangularPdf::new(0, MAX_TIME / 2, MAX_TIME);
+        let sampler = DiscreteStaySampler::new(MAX_TIME);
+        let mut rng = SmallRng::seed_from_u64(0);
+
+        let mut per_tick_counts = vec![0usize; MAX_TIME as usize + 1];
+        let mut table_counts = vec![0usize; MAX_TIME as usize + 1];
+        for _ in 0..SAMPLES {
+            let stay = (1..MAX_TIME)
+                .find(|&duration| rng.random::<f32>() < pdf.pdf(duration))
+                .unwrap_or(MAX_TIME);
+            per_tick_counts[stay as usize] += 1;
+            table_counts[sampler.sample(&mut rng) as usize] += 1;
+        }
+
+        assert_eq!(per_tick_counts[0], 0);
+        assert_eq!(table_counts[0], 0);
+        for (stay, (&a, &b)) in per_tick_counts.iter().zip(&table_counts).enumerate() {
+            let (a, b) = (a as f64 / SAMPLES as f64, b as f64 / SAMPLES as f64);
+            assert!(
+                (a - b).abs() < 0.005,
+                "stay {stay}: per-tick {a}, sampled {b}"
+            );
         }
     }
 
